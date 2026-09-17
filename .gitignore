@@ -1,0 +1,20 @@
+# Large or externally hosted inputs and generated training outputs.
+data/raw/
+artifacts/
+
+# Python environments and bytecode.
+.venv/
+__pycache__/
+*.py[cod]
+
+# Kaggle and GitHub credentials must never be committed.
+kaggle.json
+.kaggle/
+.env
+.env.*
+
+# Common model/checkpoint formats, including outputs outside artifacts/.
+*.pt
+*.pth
+*.ckpt
+*.onnx
