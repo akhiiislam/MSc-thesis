@@ -49,20 +49,29 @@ def allocate_counts(n: int, ratios: tuple[float, float, float]) -> tuple[int, in
 
 
 def build_split(records: list[dict[str, str]], seed: int, ratios: tuple[float, float, float]) -> None:
-    by_class: dict[str, list[dict[str, str]]] = defaultdict(list)
+    """Assign hash-identical same-label images together to prevent split leakage."""
+    by_class: dict[str, list[list[dict[str, str]]]] = defaultdict(list)
+    hash_groups: dict[tuple[str, str], list[dict[str, str]]] = defaultdict(list)
     for record in records:
-        by_class[record["label"]].append(record)
+        hash_groups[(record["label"], record["sha256"])].append(record)
+    for (label, _), group in hash_groups.items():
+        by_class[label].append(group)
 
-    for label, items in sorted(by_class.items()):
-        ordered = sorted(items, key=lambda item: item["relative_path"])
+    for label, groups in sorted(by_class.items()):
+        ordered = sorted(groups, key=lambda group: group[0]["relative_path"])
         random.Random(f"{seed}:{label}").shuffle(ordered)
-        n_train, n_validation, n_test = allocate_counts(len(ordered), ratios)
-        for item in ordered[:n_train]:
-            item["split"] = "train"
-        for item in ordered[n_train : n_train + n_validation]:
-            item["split"] = "validation"
-        for item in ordered[n_train + n_validation : n_train + n_validation + n_test]:
-            item["split"] = "test"
+        target = [len(records) * ratio for ratio in ratios]
+        assigned = [0, 0, 0]
+        for group in ordered:
+            size = len(group)
+            split_index = min(
+                range(3),
+                key=lambda index: ((assigned[index] + size - target[index]) ** 2, assigned[index], index),
+            )
+            split = ("train", "validation", "test")[split_index]
+            for item in group:
+                item["split"] = split
+            assigned[split_index] += size
 
 
 def parse_args() -> argparse.Namespace:
@@ -123,6 +132,13 @@ def main() -> int:
         )
 
     duplicate_groups = [paths for paths in hashes.values() if len(paths) > 1]
+    conflicting_hashes = {
+        file_hash
+        for file_hash, paths in hashes.items()
+        if len({record["label"] for record in records if record["sha256"] == file_hash}) > 1
+    }
+    excluded_conflicts = [record for record in records if record["sha256"] in conflicting_hashes]
+    split_records = [record for record in records if record["sha256"] not in conflicting_hashes]
     audit = {
         "created_at_utc": datetime.now(timezone.utc).isoformat(),
         "data_dir": str(args.data_dir.resolve()),
@@ -133,6 +149,10 @@ def main() -> int:
         "invalid_files": invalid_files,
         "exact_duplicate_groups": duplicate_groups,
         "duplicate_image_count": sum(len(group) for group in duplicate_groups),
+        "cross_label_duplicate_groups": [
+            paths for file_hash, paths in hashes.items() if file_hash in conflicting_hashes
+        ],
+        "excluded_cross_label_duplicate_images": [record["relative_path"] for record in excluded_conflicts],
     }
 
     args.output_dir.mkdir(parents=True, exist_ok=True)
@@ -144,26 +164,30 @@ def main() -> int:
 
     print(f"Audited {len(records)} valid images across {len(class_dirs)} class directories.")
     print(f"Invalid files: {len(invalid_files)} | exact duplicate groups: {len(duplicate_groups)}")
-    if not records:
+    if not split_records:
         print("ERROR: no supported image files were found.", file=sys.stderr)
         return 3
-    if invalid_files or duplicate_groups:
-        print("ERROR: resolve invalid files and exact duplicates before creating a split.", file=sys.stderr)
-        return 3
 
-    build_split(records, args.seed, ratios)
+    build_split(split_records, args.seed, ratios)
     with (args.output_dir / "split_manifest.csv").open("w", newline="", encoding="utf-8") as file:
         writer = csv.DictWriter(file, fieldnames=list(records[0].keys()))
         writer.writeheader()
-        writer.writerows(sorted(records, key=lambda record: record["relative_path"]))
+        writer.writerows(sorted(split_records, key=lambda record: record["relative_path"]))
     split_summary = {
         "seed": args.seed,
         "ratios": {"train": ratios[0], "validation": ratios[1], "test": ratios[2]},
-        "images_per_split": dict(sorted(Counter(record["split"] for record in records).items())),
+        "images_per_split": dict(sorted(Counter(record["split"] for record in split_records).items())),
         "images_per_class_and_split": {
-            label: dict(sorted(Counter(record["split"] for record in records if record["label"] == label).items()))
-            for label in sorted({record["label"] for record in records})
+            label: dict(sorted(Counter(record["split"] for record in split_records if record["label"] == label).items()))
+            for label in sorted({record["label"] for record in split_records})
         },
+        "invalid_files_excluded": len(invalid_files),
+        "cross_label_duplicate_images_excluded": len(excluded_conflicts),
+        "same_label_duplicates_grouped": sum(
+            len(paths) - 1
+            for file_hash, paths in hashes.items()
+            if len(paths) > 1 and file_hash not in conflicting_hashes
+        ),
     }
     (args.output_dir / "split_summary.json").write_text(json.dumps(split_summary, indent=2), encoding="utf-8")
     print(f"Wrote immutable split manifest to {args.output_dir / 'split_manifest.csv'}.")

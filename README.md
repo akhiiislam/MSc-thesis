@@ -60,7 +60,7 @@ The command writes versioned outputs under `artifacts/dataset_audit/`:
 - `split_manifest.csv`: the immutable train/validation/test assignment.
 - `split_summary.json`: split counts and the seed/ratios used.
 
-By default, the split is 70% train, 15% validation, and 15% test, stratified independently within each class with seed `20260905`. Exact duplicate images cause the command to stop before assigning a split, because a duplicate can leak from training into testing.
+By default, the split is 70% train, 15% validation, and 15% test, stratified independently within each class with seed `20260905`. Exact duplicate images with the same label are assigned together to a single split, preventing leakage without altering the raw data. Images with conflicting labels but identical content are recorded and excluded from the training manifest; invalid images are likewise recorded and excluded, never deleted.
 
 After reviewing the audit, commit the manifest before any model training. All later model scripts must consume `split_manifest.csv`; they must not resplit the images.
 
