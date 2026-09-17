@@ -60,7 +60,9 @@ def build_split(records: list[dict[str, str]], seed: int, ratios: tuple[float, f
     for label, groups in sorted(by_class.items()):
         ordered = sorted(groups, key=lambda group: group[0]["relative_path"])
         random.Random(f"{seed}:{label}").shuffle(ordered)
-        target = [len(records) * ratio for ratio in ratios]
+        # Targets must be calculated per class.  Using the full dataset size
+        # here would funnel every class into the first split.
+        target = [sum(len(group) for group in groups) * ratio for ratio in ratios]
         assigned = [0, 0, 0]
         for group in ordered:
             size = len(group)
