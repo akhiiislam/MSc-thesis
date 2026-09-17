@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import subprocess
 from pathlib import Path
 
+import mlflow
 import numpy as np
 import torch
 from sklearn.metrics import accuracy_score, confusion_matrix, precision_recall_fscore_support, roc_auc_score
@@ -45,6 +48,32 @@ def evaluate(model: nn.Module, loader: DataLoader, criterion: nn.Module, device:
     return result
 
 
+def file_sha256(path: Path) -> str:
+    """Return a stable identifier for an immutable input file."""
+    digest = hashlib.sha256()
+    with path.open("rb") as file:
+        for block in iter(lambda: file.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def git_revision() -> str:
+    """Return the checked-out code revision when the script runs in a Git clone."""
+    try:
+        return subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], text=True, stderr=subprocess.DEVNULL
+        ).strip()
+    except (OSError, subprocess.CalledProcessError):
+        return "unavailable"
+
+
+def log_scalar_metrics(metrics: dict[str, object], prefix: str, step: int | None = None) -> None:
+    """Log only numeric scalar values; arrays remain in the JSON report artifact."""
+    for name, value in metrics.items():
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            mlflow.log_metric(f"{prefix}{name}", float(value), step=step)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--data-dir", type=Path, required=True)
@@ -54,6 +83,13 @@ def main() -> None:
     parser.add_argument("--epochs", type=int, default=25)
     parser.add_argument("--batch-size", type=int, default=32)
     parser.add_argument("--num-workers", type=int, default=0)
+    parser.add_argument("--experiment-name", default="pulmoxnet-baseline")
+    parser.add_argument("--run-name", default=None, help="Human-readable name shown in MLflow.")
+    parser.add_argument(
+        "--tracking-uri",
+        default="file:./mlruns",
+        help="MLflow URI; use file:/kaggle/working/mlruns on Kaggle.",
+    )
     args = parser.parse_args()
     set_seed(args.seed)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -72,32 +108,59 @@ def main() -> None:
     args.output_dir.mkdir(parents=True, exist_ok=True)
     history = []
     best_loss = float("inf")
-    for epoch in range(1, args.epochs + 1):
-        model.train()
-        total_loss, total_images = 0.0, 0
-        for images, targets in train_loader:
-            images, targets = images.to(device), targets.to(device)
-            optimizer.zero_grad(set_to_none=True)
-            loss = criterion(model(images), targets)
-            loss.backward()
-            optimizer.step()
-            total_loss += loss.item() * targets.size(0)
-            total_images += targets.size(0)
-        validation = evaluate(model, validation_loader, criterion, device)
-        validation["epoch"] = epoch
-        validation["train_loss"] = total_loss / total_images
-        validation["learning_rate"] = optimizer.param_groups[0]["lr"]
-        history.append(validation)
-        scheduler.step(float(validation["loss"]))
-        print(f"epoch={epoch:02d} train_loss={validation['train_loss']:.4f} val_loss={validation['loss']:.4f} val_accuracy={validation['accuracy']:.4f}")
-        if float(validation["loss"]) < best_loss:
-            best_loss = float(validation["loss"])
-            torch.save({"model_state": model.state_dict(), "class_names": train_data.class_names, "seed": args.seed}, args.output_dir / "best_model.pt")
-    checkpoint = torch.load(args.output_dir / "best_model.pt", map_location=device, weights_only=True)
-    model.load_state_dict(checkpoint["model_state"])
-    test_result = evaluate(model, test_loader, criterion, device)
-    report = {"device": str(device), "class_names": train_data.class_names, "paper_target_accuracy": 0.8923, "history": history, "held_out_test": test_result}
-    (args.output_dir / "metrics.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+    mlflow.set_tracking_uri(args.tracking_uri)
+    mlflow.set_experiment(args.experiment_name)
+    run_tags = {"code_revision": git_revision(), "manifest_sha256": file_sha256(args.manifest)}
+    run_parameters = {
+        "seed": args.seed,
+        "epochs": args.epochs,
+        "batch_size": args.batch_size,
+        "num_workers": args.num_workers,
+        "device": str(device),
+        "class_count": len(train_data.class_names),
+    }
+    with mlflow.start_run(run_name=args.run_name, tags=run_tags):
+        mlflow.log_params(run_parameters)
+        for epoch in range(1, args.epochs + 1):
+            model.train()
+            total_loss, total_images = 0.0, 0
+            for images, targets in train_loader:
+                images, targets = images.to(device), targets.to(device)
+                optimizer.zero_grad(set_to_none=True)
+                loss = criterion(model(images), targets)
+                loss.backward()
+                optimizer.step()
+                total_loss += loss.item() * targets.size(0)
+                total_images += targets.size(0)
+            validation = evaluate(model, validation_loader, criterion, device)
+            validation["epoch"] = epoch
+            validation["train_loss"] = total_loss / total_images
+            validation["learning_rate"] = optimizer.param_groups[0]["lr"]
+            history.append(validation)
+            log_scalar_metrics(validation, "validation/", step=epoch)
+            scheduler.step(float(validation["loss"]))
+            print(f"epoch={epoch:02d} train_loss={validation['train_loss']:.4f} val_loss={validation['loss']:.4f} val_accuracy={validation['accuracy']:.4f}")
+            if float(validation["loss"]) < best_loss:
+                best_loss = float(validation["loss"])
+                torch.save({"model_state": model.state_dict(), "class_names": train_data.class_names, "seed": args.seed}, args.output_dir / "best_model.pt")
+        checkpoint = torch.load(args.output_dir / "best_model.pt", map_location=device, weights_only=True)
+        model.load_state_dict(checkpoint["model_state"])
+        test_result = evaluate(model, test_loader, criterion, device)
+        report = {
+            "device": str(device),
+            "class_names": train_data.class_names,
+            "paper_target_accuracy": 0.8923,
+            "code_revision": git_revision(),
+            "manifest_sha256": file_sha256(args.manifest),
+            "history": history,
+            "held_out_test": test_result,
+        }
+        report_path = args.output_dir / "metrics.json"
+        report_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
+        log_scalar_metrics(test_result, "held_out_test/")
+        mlflow.log_artifact(str(report_path), "reports")
+        mlflow.log_artifact(str(args.manifest), "inputs")
+        mlflow.set_tag("output_dir", str(args.output_dir))
     print(f"held_out_test_accuracy={test_result['accuracy']:.4f}; paper_target=0.8923")
 
 

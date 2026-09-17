@@ -18,3 +18,7 @@ kaggle.json
 *.pth
 *.ckpt
 *.onnx
+
+# MLflow's local backend can be regenerated from the published experiment summaries.
+mlruns/
+experiments/mlruns/

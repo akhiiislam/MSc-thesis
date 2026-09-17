@@ -37,10 +37,10 @@ This repository is the source of truth for code, dependency declarations, docume
 
    DATA_DIR = "/kaggle/input/<your-dataset-slug>"
    !python scripts/audit_and_split.py --data-dir "$DATA_DIR" --output-dir /kaggle/working/dataset_audit
-   !python scripts/train_pulmoxnet.py --data-dir "$DATA_DIR" --manifest /kaggle/working/dataset_audit/split_manifest.csv --output-dir /kaggle/working/pulmoxnet_baseline --num-workers 2
+   !python scripts/train_pulmoxnet.py --data-dir "$DATA_DIR" --manifest /kaggle/working/dataset_audit/split_manifest.csv --output-dir /kaggle/working/pulmoxnet-v001 --experiment-name pulmoxnet-baseline --run-name v001 --tracking-uri file:/kaggle/working/mlruns --num-workers 2
    ```
 
-3. Save the Kaggle version so its inputs and generated files are recorded. Download only the small, publication-worthy outputs (for example `metrics.json`, `audit.json`, and `split_manifest.csv`) and add them intentionally to GitHub. Do not add `kaggle.json`, raw images, or checkpoint files.
+3. Save the Kaggle version so its inputs and generated files are recorded. MLflow records hyperparameters, epoch-level validation metrics, final test metrics, the code revision, and a SHA-256 of the split manifest under `/kaggle/working/mlruns`. Download only the small, publication-worthy outputs (for example `metrics.json`, `audit.json`, and `split_manifest.csv`) into `experiments/` and add them intentionally to GitHub. Do not add `kaggle.json`, raw images, MLflow's local backend, or checkpoint files.
 
 Before a serious run, pin the exact code revision in the notebook with `!git checkout <commit-sha>`. That makes each Kaggle result traceable to a GitHub commit.
 
