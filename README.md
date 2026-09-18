@@ -34,7 +34,7 @@ This repository is the source of truth for code, dependency declarations, docume
 
    The notebook defaults to `Data_Set`. To use another existing read-only directory, set the `PULMOXNET_DATA_DIR` environment variable before starting Jupyter.
 
-3. MLflow records hyperparameters, epoch-level validation metrics, final held-out test metrics, the code revision, and a SHA-256 of the split manifest under `experiments/mlruns/`. Commit only intentional small experiment reports and manifests; never commit the raw images, checkpoints, or MLflow database.
+3. MLflow records hyperparameters, epoch-level validation metrics, final held-out test metrics, the code revision, and a SHA-256 of the split manifest in `experiments/mlflow.db` (with local artifacts). Commit only intentional small experiment reports and manifests; never commit the raw images, checkpoints, or MLflow database.
 
 ## Run the audit and create the split
 

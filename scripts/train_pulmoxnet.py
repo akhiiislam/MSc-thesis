@@ -94,8 +94,8 @@ def main() -> None:
     parser.add_argument("--run-name", default=None, help="Human-readable name shown in MLflow.")
     parser.add_argument(
         "--tracking-uri",
-        default="file:./mlruns",
-        help="MLflow URI; use file:/kaggle/working/mlruns on Kaggle.",
+        default="sqlite:///experiments/mlflow.db",
+        help="MLflow tracking URI. The local default uses SQLite rather than MLflow's retired file store.",
     )
     args = parser.parse_args()
     set_seed(args.seed)
