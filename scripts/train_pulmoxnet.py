@@ -6,6 +6,7 @@ import argparse
 import hashlib
 import json
 import subprocess
+import sys
 from pathlib import Path
 
 import mlflow
@@ -16,6 +17,12 @@ from torch import nn
 from torch.optim import Adam
 from torch.optim.lr_scheduler import ReduceLROnPlateau
 from torch.utils.data import DataLoader
+
+# Direct execution from a notebook may set the working directory to
+# ``notebooks/`` rather than the repository root.  Put the project root on
+# ``sys.path`` before importing the local package in either case.
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(PROJECT_ROOT))
 
 from src.data import ChestXrayDataset, set_seed
 from src.pulmoxnet import PulmoXNet
