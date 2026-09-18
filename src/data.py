@@ -81,7 +81,15 @@ class ChestXrayDataset(Dataset[tuple[torch.Tensor, int]]):
     def __getitem__(self, index: int) -> tuple[torch.Tensor, int]:
         record = self.records[index]
         path = self.data_dir / record["relative_path"]
-        image = cv2.imread(str(path), cv2.IMREAD_COLOR)
+        # OpenCV's Windows ``imread`` can fail for the dataset's accented
+        # Portuguese directory names.  Reading bytes through pathlib/NumPy and
+        # decoding them in OpenCV preserves Unicode paths without modifying
+        # the source image.
+        try:
+            encoded = np.fromfile(path, dtype=np.uint8)
+            image = cv2.imdecode(encoded, cv2.IMREAD_COLOR)
+        except OSError as error:
+            raise RuntimeError(f"Could not read audited image: {path}") from error
         if image is None:
             raise RuntimeError(f"Could not read audited image: {path}")
         image = preprocess_cxr(image)
