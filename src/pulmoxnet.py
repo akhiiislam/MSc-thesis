@@ -1,14 +1,25 @@
-"""Xception backbone with final-feature Squeeze-and-Excitation attention.
+"""PulmoX-Net method-reproduction architecture.
 
-The paper specifies an Xception backbone whose feature maps pass through SE
-attention before the softmax classifier, but does not release implementation
-code. This is a transparent PyTorch implementation of that stated design.
+Wu et al. (2026), doi:10.3389/fmed.2026.1836121, define PulmoX-Net as an
+Xception backbone followed by Squeeze-and-Excitation (SE) channel attention,
+global average pooling, dropout, and a nine-class softmax classifier.  The
+paper does not release source code or a layer-by-layer specification; this is
+a transparent PyTorch implementation of the published architectural contract,
+not a claim of access to the authors' original program.
+
+``forward`` returns *logits*.  This is deliberate: ``CrossEntropyLoss``
+applies softmax internally during training.  Apply ``torch.softmax`` only
+when probabilities are required for evaluation or presentation.
 """
 
 from __future__ import annotations
 
 import torch
 from torch import nn
+
+
+PULMOXNET_INPUT_SIZE = 299
+PULMOXNET_NUM_CLASSES = 9
 
 
 class SeparableConv2d(nn.Module):
@@ -63,9 +74,16 @@ class SEBlock(nn.Module):
 
 
 class PulmoXNet(nn.Module):
-    """Xception-SE classifier for the nine-class benchmark."""
+    """Xception-SE classifier described for the nine-class CXR benchmark.
 
-    def __init__(self, num_classes: int = 9, dropout: float = 0.5) -> None:
+    The backbone follows the entry, three downsampling, eight middle-flow, and
+    exit-flow layout of Xception.  Its final 2,048-channel feature map is
+    recalibrated by SE attention before global average pooling and the
+    classifier.  This is the architecture to use as the fixed thesis baseline;
+    improvements belong in separate model classes and experiment runs.
+    """
+
+    def __init__(self, num_classes: int = PULMOXNET_NUM_CLASSES, dropout: float = 0.5) -> None:
         super().__init__()
         self.entry = nn.Sequential(
             nn.Conv2d(3, 32, 3, stride=2, bias=False), nn.BatchNorm2d(32), nn.ReLU(inplace=True),
@@ -84,13 +102,18 @@ class PulmoXNet(nn.Module):
         self.dropout = nn.Dropout(dropout)
         self.classifier = nn.Linear(2048, num_classes)
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
+    def forward_features(self, x: torch.Tensor) -> torch.Tensor:
+        """Return the SE-recalibrated final convolutional feature map."""
         x = self.entry(x)
         x = self.block1(x)
         x = self.block2(x)
         x = self.block3(x)
         x = self.middle(x)
         x = self.exit_block(x)
-        x = self.se(self.exit(x))
+        return self.se(self.exit(x))
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        """Return unnormalised class scores for a batch of RGB CXR tensors."""
+        x = self.forward_features(x)
         x = self.pool(x).flatten(1)
         return self.classifier(self.dropout(x))
