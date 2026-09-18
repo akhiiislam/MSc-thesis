@@ -60,20 +60,21 @@ def build_split(records: list[dict[str, str]], seed: int, ratios: tuple[float, f
     for label, groups in sorted(by_class.items()):
         ordered = sorted(groups, key=lambda group: group[0]["relative_path"])
         random.Random(f"{seed}:{label}").shuffle(ordered)
-        # Targets must be calculated per class.  Using the full dataset size
-        # here would funnel every class into the first split.
-        target = [sum(len(group) for group in groups) * ratio for ratio in ratios]
-        assigned = [0, 0, 0]
+        # Targets must be calculated per class.  Retain a quota for each split
+        # and assign every duplicate group to the largest quota that can still
+        # accommodate it.  Minimising the post-assignment distance to the
+        # target would incorrectly fill the *smallest* target first.
+        remaining = list(allocate_counts(sum(len(group) for group in groups), ratios))
         for group in ordered:
             size = len(group)
             split_index = min(
                 range(3),
-                key=lambda index: ((assigned[index] + size - target[index]) ** 2, assigned[index], index),
+                key=lambda index: (remaining[index] < size, -remaining[index], index),
             )
             split = ("train", "validation", "test")[split_index]
             for item in group:
                 item["split"] = split
-            assigned[split_index] += size
+            remaining[split_index] -= size
 
 
 def parse_args() -> argparse.Namespace:
