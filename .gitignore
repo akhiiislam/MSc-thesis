@@ -22,3 +22,5 @@ kaggle.json
 # MLflow's local backend can be regenerated from the published experiment summaries.
 mlruns/
 experiments/mlruns/
+Data_set/
+Data_Set/
